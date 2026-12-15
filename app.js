@@ -40,9 +40,14 @@ const state = {
   markers: { tx: null, a: null, b: null },
   layers: { terminator: null, kc2g: null, result: null, bandCoverage: null, iono: null },
   legend: null,
+  selectedPathBand: null,
+  manualConditions: false,
+  pickingCollapsed: false,
   restoring: false,        // suppress re-renders while applying saved/shared state
   tokens: { coverage: 0, pathCoverage: 0 },
 };
+
+const isMobile = () => window.matchMedia('(max-width: 720px)').matches;
 
 const PIN_LABEL = { tx: 'TX', a: 'A', b: 'B' };
 const pinIcon = (which) => L.divIcon({
@@ -55,6 +60,10 @@ const wrapLon = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180;
 // --- Map -----------------------------------------------------------------
 
 function initMap() {
+  if (!L) {
+    $('map').innerHTML = '<p class="hint">Map library unavailable offline. Connect once to cache it.</p>';
+    return;
+  }
   // No worldCopyJump: overlays are drawn on world copies ourselves, and the
   // jump-recentre it does caused a visible flicker when panning across ±180°.
   // Zoom control on the right so it doesn't sit under the collapse/expand button.
@@ -66,6 +75,9 @@ function initMap() {
     const el = $('layer-btns');
     el.hidden = false;
     el.classList.add('leaflet-control');
+    const mobile = isMobile();
+    el.classList.toggle('mobile-collapsed', mobile);
+    $('btn-layers-toggle').setAttribute('aria-expanded', String(!mobile));
     L.DomEvent.disableClickPropagation(el);
     L.DomEvent.disableScrollPropagation(el);
     return el;
@@ -79,8 +91,9 @@ function initMap() {
   state.map.on('click', (e) => {
     const p = { lat: +e.latlng.lat.toFixed(3), lon: +wrapLon(e.latlng.lng).toFixed(3) };
     if (state.picking) {
-      setPoint(state.picking, p);
-      state.picking = null;
+      const target = state.picking;
+      setPoint(target, p);
+      stopPicking(true);
       return;
     }
     if (state.mode === 'coverage' && state.tx) inspectPoint(p, e.latlng);
@@ -100,33 +113,63 @@ function showCoords(which) {
   if (card) card.classList.toggle('is-set', !!p);
 }
 
+function startPicking(w) {
+  if (state.picking === w) { stopPicking(true); return; }
+  state.picking = w;
+  for (const k of ['tx', 'a', 'b']) $(`btn-pick-${k}`).classList.toggle('active', k === w);
+  $('map').classList.add('picking');
+  $('pick-banner-text').textContent = `Tap map to place ${PIN_LABEL[w]}`;
+  $('pick-banner').hidden = false;
+  if (isMobile() && !$('app').classList.contains('collapsed')) {
+    state.pickingCollapsed = true;
+    setCollapsed(true);
+  }
+}
+
+function stopPicking(restoreDrawer = true) {
+  state.picking = null;
+  for (const k of ['tx', 'a', 'b']) $(`btn-pick-${k}`).classList.remove('active');
+  $('map').classList.remove('picking');
+  $('pick-banner').hidden = true;
+  if (restoreDrawer && state.pickingCollapsed) {
+    state.pickingCollapsed = false;
+    setCollapsed(false);
+  }
+}
+
 function setPoint(which, p) {
   state[which] = p;
   showCoords(which);
 
-  const entry = state.markers[which];
-  if (entry) {
-    entry.main.setLatLng([p.lat, p.lon]);
-    entry.ghosts.forEach((g, i) => g.setLatLng([p.lat, p.lon + GHOST_OFFSETS[i]]));
-  } else {
-    const main = L.marker([p.lat, p.lon], { draggable: true, icon: pinIcon(which) }).addTo(state.map);
-    const syncGhosts = (lat, lon) =>
-      state.markers[which].ghosts.forEach((g, i) => g.setLatLng([lat, lon + GHOST_OFFSETS[i]]));
-    main.on('drag', () => { const ll = main.getLatLng(); syncGhosts(ll.lat, ll.lng); });
-    main.on('dragend', () => {
-      const ll = main.getLatLng();
-      state[which] = { lat: +ll.lat.toFixed(3), lon: +wrapLon(ll.lng).toFixed(3) };
-      showCoords(which);
-      renderTimeInput();
-      if (which === 'tx') renderActiveBands();
-      persist();
-    });
-    const ghosts = GHOST_OFFSETS.map((d) =>
-      L.marker([p.lat, p.lon + d], { icon: pinIcon(which), interactive: false, keyboard: false }).addTo(state.map));
-    state.markers[which] = { main, ghosts };
+  if (state.map && L) {
+    const entry = state.markers[which];
+    if (entry) {
+      entry.main.setLatLng([p.lat, p.lon]);
+      entry.ghosts.forEach((g, i) => g.setLatLng([p.lat, p.lon + GHOST_OFFSETS[i]]));
+    } else {
+      const main = L.marker([p.lat, p.lon], { draggable: true, icon: pinIcon(which) }).addTo(state.map);
+      const syncGhosts = (lat, lon) =>
+        state.markers[which].ghosts.forEach((g, i) => g.setLatLng([lat, lon + GHOST_OFFSETS[i]]));
+      main.on('drag', () => { const ll = main.getLatLng(); syncGhosts(ll.lat, ll.lng); });
+      main.on('dragend', () => {
+        const ll = main.getLatLng();
+        state[which] = { lat: +ll.lat.toFixed(3), lon: +wrapLon(ll.lng).toFixed(3) };
+        showCoords(which);
+        renderTimeInput();
+        if (which === 'tx' && state.mode === 'coverage') renderActiveBands();
+        else if (which !== 'tx' && state.mode === 'path' && state.a && state.b) runPath(false);
+        persist();
+      });
+      const ghosts = GHOST_OFFSETS.map((d) =>
+        L.marker([p.lat, p.lon + d], { icon: pinIcon(which), interactive: false, keyboard: false }).addTo(state.map));
+      state.markers[which] = { main, ghosts };
+    }
   }
   renderTimeInput(); // re-show the time in the (possibly new) site's local zone
-  if (which === 'tx') renderActiveBands();
+  if (!state.restoring) {
+    if (which === 'tx' && state.mode === 'coverage') renderActiveBands();
+    else if (which !== 'tx' && state.mode === 'path' && state.a && state.b) runPath(false);
+  }
   persist();
 }
 
@@ -146,29 +189,44 @@ function parseSiteInput(text) {
 
 function getConditions() {
   const r12 = Number($('in-ssn').value);
-  const kp = Number($('in-kp').value) || 0;
-  return { r12: Number.isFinite(r12) ? r12 : 60, kp };
+  const kp = Number($('in-kp').value);
+  return { r12: Number.isFinite(r12) ? r12 : 60, kp: Number.isFinite(kp) ? kp : 2 };
+}
+
+function effectiveStations() {
+  return state.manualConditions ? null : state.stations;
+}
+
+function kpForDate(date) {
+  const baseKp = getConditions().kp;
+  if (state.manualConditions || !state.forecast.length) return baseKp;
+  const now = new Date();
+  const dayStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+  const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (dayStart <= todayStart) return baseKp;
+  const row = state.forecast.find((r) => r.date === dayStart) ||
+    state.forecast.reduce((b, r) => (Math.abs(r.date - dayStart) < Math.abs(b.date - dayStart) ? r : b));
+  return row ? row.kp : baseKp;
 }
 
 /** The ionospheric field for an instant (cached), with live ionosondes folded in. */
-function getField(date = state.timeUTC) {
-  const { r12, kp } = getConditions();
-  return ionoField({ date, r12, kp, stations: state.stations, nowMs: Date.now() });
+function getField(date = state.timeUTC, kp = getConditions().kp) {
+  const { r12 } = getConditions();
+  return ionoField({ date, r12, kp, stations: effectiveStations(), nowMs: Date.now() });
 }
 
 /** Live flare / proton data only applies near "now". */
-function spaceWxFor(date) {
-  const { kp } = getConditions();
+function spaceWxFor(date, kp = getConditions().kp) {
   const sw = { kp };
   const live = state.liveSolar;
-  if (!live) return sw;
+  if (!live || state.manualConditions) return sw;
   const dtH = Math.abs(date.getTime() - Date.now()) / 3600e3;
   if (live.xray && dtH < 1) sw.xrayWm2 = live.xray.flux;
   if (live.protons && dtH < 24) sw.protonPfu = live.protons.flux * Math.exp(-dtH / 12);
   return sw;
 }
 
-function getSys(date = state.timeUTC) {
+function getSys(date = state.timeUTC, kp = getConditions().kp) {
   const mode = modeByName($('in-mode').value);
   return {
     powerW: Number($('in-power').value) || 100,
@@ -177,7 +235,7 @@ function getSys(date = state.timeUTC) {
     reqDbHz: mode.reqDbHz,
     noiseEnv: $('in-noise').value,
     clutter: $('lyr-clutter').checked,
-    spaceWx: spaceWxFor(date),
+    spaceWx: spaceWxFor(date, kp),
   };
 }
 
@@ -234,6 +292,7 @@ function refreshActive() {
   if (state.restoring) return;
   renderWx();
   updateStationSummary();
+  if ($('lyr-iono').checked) redrawIonosondes();
   if (state.mode === 'path') { if (state.a && state.b) runPath(false); }
   else renderActiveBands();
   persist();
@@ -242,15 +301,15 @@ function refreshActive() {
 function syncSlider() {
   const slider = $('time-slider');
   const h = Math.round((state.timeUTC.getTime() - state.anchorTime) / 3600000);
-  if (h >= 0 && h <= Number(slider.max)) {
-    slider.value = h;
-    $('slider-label').textContent = h === 0 ? 'now' : `+${h} h`;
-  }
+  const min = Number(slider.min), max = Number(slider.max);
+  slider.value = Math.min(max, Math.max(min, h));
+  $('slider-label').textContent = h === 0 ? 'now' : h > 0 ? `+${h} h` : `${h} h`;
 }
 
 // On a future day, apply that day's NOAA 27-day forecast Kp (and show its SFI);
 // on today/past, restore the live values. R12 is a 12-month mean — unchanged.
 function applyIndicesForTime() {
+  if (state.manualConditions) { $('forecast-note').textContent = ''; return; }
   const now = new Date();
   const dayStart = Date.UTC(state.timeUTC.getUTCFullYear(), state.timeUTC.getUTCMonth(), state.timeUTC.getUTCDate());
   const todayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
@@ -291,12 +350,14 @@ function setNoonAtSite() {
   const local = new Date(state.timeUTC.getTime() + tzOffsetMs());
   const noonWall = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 12, 0, 0);
   state.timeUTC = new Date(noonWall - tzOffsetMs());
+  applyIndicesForTime();
   renderTimeInput();
   redrawTerminator();
   refreshActive();
 }
 
 function redrawTerminator() {
+  if (!state.map || !L) return;
   if (state.layers.terminator) state.map.removeLayer(state.layers.terminator);
   if (!$('lyr-terminator').checked) return;
   state.layers.terminator = makeTerminator(getSubsolar()).addTo(state.map);
@@ -304,17 +365,24 @@ function redrawTerminator() {
 
 // --- Live data -------------------------------------------------------------
 
+function syncManualUi() {
+  $('btn-live-cond').hidden = !state.manualConditions;
+}
+
 async function loadSolar() {
   $('solar-status').textContent = 'Loading live data…';
   const sw = await fetchSpaceWeather();
   state.liveSolar = sw;
-  $('in-ssn').value = sw.r12;
-  if (sw.sfi != null) $('in-sfi').value = sw.sfi;
-  $('in-kp').value = sw.kp;
+  if (!state.manualConditions) {
+    $('in-ssn').value = sw.r12;
+    if (sw.sfi != null) $('in-sfi').value = sw.sfi;
+    $('in-kp').value = sw.kp;
+  }
   $('solar-status').textContent = sw.ok
     ? `Live: NOAA SWPC${sw.timestamp ? ` (${sw.timestamp} UTC)` : ''}`
     : `Partial live data (missing ${sw.errors.join(', ')}) — edit values to override.`;
   applyIndicesForTime();
+  syncManualUi();
   refreshActive();
 }
 
@@ -330,23 +398,25 @@ async function loadIonosondes() {
 function renderWx() {
   const items = [];
   const live = state.liveSolar;
-  if (live && live.r12V2 != null) {
+  if (live && live.r12V2 != null && !state.manualConditions) {
     items.push(`R12 <b>${live.r12}</b> (SWPC ${escapeHtml(live.r12Source)}: ${live.r12V2} on the v2 scale)`);
   }
   const f = getField();
-  if (f.assimilated) {
+  if (state.manualConditions) {
+    items.push('Manual override active — live ionosondes paused (using your R12 / Kp)');
+  } else if (f.assimilated) {
     items.push(`Ionosondes: <b>${f.stationsUsed}</b> live · effective R12 <b>${f.r12Used.toFixed(0)}</b>` +
       (f.r12Fit != null ? ` (fit ${f.r12Fit})` : ''));
   } else {
     items.push(state.stations ? 'Ionosondes: too few recent stations — median model only'
       : 'Ionosondes: unavailable — monthly-median model only');
   }
-  if (live && live.xray) {
+  if (live && live.xray && !state.manualConditions) {
     const cls = flareClass(live.xray.flux);
     const hot = live.xray.flux >= 1e-5;
     items.push(`<span class="${hot ? 'warn' : ''}">X-ray <b>${cls}</b>${hot ? ' — flare absorption on the dayside' : ''}</span>`);
   }
-  if (live && live.protons) {
+  if (live && live.protons && !state.manualConditions) {
     const hot = live.protons.flux >= 10;
     items.push(`<span class="${hot ? 'warn' : ''}">Protons ≥10 MeV <b>${live.protons.flux.toFixed(1)}</b> pfu${hot ? ' — polar-cap absorption' : ''}</span>`);
   }
@@ -355,13 +425,16 @@ function renderWx() {
   $('wx-list').innerHTML = items.map((s) => `<li>${s}</li>`).join('');
 
   // One-line summary for the collapsed "Conditions" header.
-  const parts = [`R12 ${f.r12Used.toFixed(0)}${f.assimilated ? ` (${f.stationsUsed} ionosondes)` : ''}`, `Kp ${kp}`];
+  const parts = [
+    `R12 ${f.r12Used.toFixed(0)}${state.manualConditions ? ' (manual)' : f.assimilated ? ` (${f.stationsUsed} ionosondes)` : ''}`,
+    `Kp ${kp}`,
+  ];
   let warn = kp >= 5;
-  if (live && live.xray) {
+  if (live && live.xray && !state.manualConditions) {
     parts.push(flareClass(live.xray.flux));
     warn = warn || live.xray.flux >= 1e-5;
   }
-  if (live && live.protons && live.protons.flux >= 10) { parts.push('PCA'); warn = true; }
+  if (live && live.protons && !state.manualConditions && live.protons.flux >= 10) { parts.push('PCA'); warn = true; }
   $('cond-summary').textContent = `${parts.join(' · ')}${warn ? ' ⚠' : ''}`;
   $('cond-summary').classList.toggle('warn', warn);
 }
@@ -442,6 +515,7 @@ async function computeCoverage(origins, freqsMhz) {
     updateBusy();
     worker.postMessage({
       type: 'coverage', id, dateMs: state.timeUTC.getTime(), nowMs: Date.now(), r12, kp,
+      useStations: !state.manualConditions,
       minTakeoffDeg: minTakeoff(), sys, origins: origins.map((o) => ({ lat: o.lat, lon: o.lon })), freqsMhz,
     });
     try {
@@ -522,7 +596,7 @@ async function renderActiveBands() {
   clearBandLayers();
   const field = getField();
   const sys = getSys();
-  if (best) {
+  if (best && state.map && L) {
     state.bandLayers.best = makeBestBandRaster(grids, bands.map((b) => b.color), { opacity: 0.6 }).addTo(state.map);
   }
   const openRows = [];
@@ -530,13 +604,13 @@ async function renderActiveBands() {
   bands.forEach((b, i) => {
     const g = grids[i];
     if (g.maxReachKm) {
-      if (!best) state.bandLayers[b.name] = makeFootprintRaster(g, { color: b.color, opacity: 0.55 }).addTo(state.map);
+      if (!best && state.map && L) state.bandLayers[b.name] = makeFootprintRaster(g, { color: b.color, opacity: 0.55 }).addTo(state.map);
       const skip = g.skipKm ? `skip ${Math.round(g.skipKm)} km` : 'local';
       openRows.push(`<tr><td><span class="bdot" data-band="${b.name}"></span>${b.label}</td>` +
         `<td>${Math.round(g.maxReachKm)} km</td><td>${skip}</td></tr>`);
     } else if (!best) {
       // Even a closed band may have weak (<50 %) coverage worth showing.
-      if (g.cells.some((v) => v >= 13)) {
+      if (state.map && L && g.cells.some((v) => v >= 13)) {
         state.bandLayers[b.name] = makeFootprintRaster(g, { color: b.color, opacity: 0.55 }).addTo(state.map);
       }
       closedRows.push(`<tr><td><span class="bdot" data-band="${b.name}"></span>${b.label}</td>` +
@@ -564,23 +638,31 @@ function colourBandDots() {
 /** Reliability ramp + swatches in the map legend for whatever is drawn. */
 function updateLegend() {
   if (!state.legend) return;
-  const ramp = `<div>Reliability</div>
-    <div class="ramp"><span data-a="0.25"></span><span data-a="0.45"></span><span data-a="0.7"></span><span data-a="1"></span></div>
-    <div class="ticks"><span>5 %</span><span>50 %</span><span>90 %+</span></div>`;
   let swatches = [];
+  let title = 'Reliability';
   if (state.mode === 'coverage' && state.tx) {
     const bands = state.view === 'best' ? BANDS : BANDS.filter((b) => state.activeBands.has(b.name));
     swatches = bands.map((b) => [b.color, b.label]);
   } else if (state.mode === 'path' && state.layers.bandCoverage) {
+    const sel = BANDS.find((b) => b.name === state.selectedPathBand);
+    title = sel ? `Reliability (${sel.label})` : 'Reliability';
     swatches = [['#3fb950', 'from A'], ['#f7a32f', 'from B']];
   }
   if (!swatches.length) { state.legend.set(''); return; }
+  const clearBtn = state.mode === 'path'
+    ? '<button type="button" class="legend-clear">× Clear</button>'
+    : '';
+  const ramp = `<div class="legend-head"><span>${title}</span>${clearBtn}</div>
+    <div class="ramp"><span data-a="0.25"></span><span data-a="0.45"></span><span data-a="0.7"></span><span data-a="1"></span></div>
+    <div class="ticks"><span>5 %</span><span>50 %</span><span>90 %+</span></div>`;
   state.legend.set(`${ramp}<div class="bands">${swatches.map(([c, l]) =>
     `<span><i class="sw" data-c="${c}"></i>${l}</span>`).join('')}</div>`);
   // Colours set from JS (CSP disallows inline style attributes).
   const el = document.querySelector('.map-legend');
   for (const s of el.querySelectorAll('.ramp span')) s.style.background = `rgba(230, 237, 243, ${s.dataset.a})`;
   for (const s of el.querySelectorAll('.sw')) s.style.background = s.dataset.c;
+  const clr = el.querySelector('.legend-clear');
+  if (clr) clr.addEventListener('click', () => clearPathBandSelection());
 }
 
 /** Click on the map (coverage mode): per-band prediction from the TX to that point. */
@@ -607,6 +689,7 @@ function inspectPoint(p, latlng) {
     setPoint('a', { ...state.tx });
     setPoint('b', p);
     state.restoring = false;
+    setCollapsed(false);
     setMode('path');
     runPath(true);
   });
@@ -624,8 +707,72 @@ function whyClosed(r) {
   return '';
 }
 
+function renderLinkBudget(entry, mode, sys) {
+  const r = entry && entry.r;
+  if (!r || !r.mode) return '';
+  const ptDbW = 10 * Math.log10(Math.max(0.01, sys.powerW || 100));
+  const cal = r.calOffsetDb ?? 0;
+  return `
+    <table class="loss-table">
+      <tr><th colspan="2">Link budget, ${entry.band.label}${entry.lp ? ' (long path)' : ''} (${modeLabel(r)}, ${r.elevDeg.toFixed(0)}° takeoff)</th></tr>
+      <tr><td>TX power</td><td>${sys.powerW} W (${ptDbW.toFixed(1)} dBW)</td></tr>
+      <tr><td>Total path loss</td><td>${r.lossDb.toFixed(0)} dB</td></tr>
+      <tr><td>· of which D-layer absorption</td><td>${r.absorptionDb.toFixed(1)} dB</td></tr>
+      <tr><td>· of which ground reflections</td><td>${r.groundDb.toFixed(1)} dB</td></tr>
+      <tr><td>Antenna gains (both ends)</td><td>${r.gainDb.toFixed(1)} dBi</td></tr>
+      <tr><td>Empirical calibration offset</td><td>${cal >= 0 ? '+' : ''}${cal.toFixed(1)} dB</td></tr>
+      <tr><td>Noise at receiver (Fa)</td><td>${r.noiseFa.toFixed(0)} dB</td></tr>
+      <tr><td>Median SNR (${mode.bwHz} Hz)</td><td>${snrInBw(r.snrDb).toFixed(0)} dB</td></tr>
+    </table>`;
+}
+
+let lastBestEntry = null;
+let lastPathSys = null;
+let lastPathMode = null;
+
+function clearPathBandSelection() {
+  state.selectedPathBand = null;
+  state.tokens.pathCoverage++;
+  clearBandCoverage();
+  $('path-overlay-bar').hidden = true;
+  for (const r of $('path-results').querySelectorAll('.band-row')) {
+    r.classList.remove('selected');
+    r.setAttribute('aria-pressed', 'false');
+  }
+  const budgetEl = $('path-budget');
+  if (budgetEl && lastPathMode && lastPathSys) {
+    budgetEl.innerHTML = renderLinkBudget(lastBestEntry, lastPathMode, lastPathSys);
+  }
+  updateLegend();
+}
+
+function selectPathBand(entry, tr, mode, sys) {
+  if (state.selectedPathBand === entry.band.name) {
+    clearPathBandSelection();
+    return;
+  }
+  state.selectedPathBand = entry.band.name;
+  for (const r of $('path-results').querySelectorAll('.band-row')) {
+    const active = r === tr;
+    r.classList.toggle('selected', active);
+    r.setAttribute('aria-pressed', String(active));
+  }
+  $('path-overlay-text').textContent = `Showing ${entry.band.label} overlay from A & B`;
+  $('path-overlay-bar').hidden = false;
+  const budgetEl = $('path-budget');
+  if (budgetEl) budgetEl.innerHTML = renderLinkBudget(entry, mode, sys);
+  showBandCoverage(entry.band.mhz);
+}
+
 function runPath(fit = true) {
-  if (!state.a || !state.b) { $('path-results').innerHTML = '<p class="hint">Set both A and B.</p>'; return; }
+  if (!state.a || !state.b) {
+    state.selectedPathBand = null;
+    $('path-overlay-bar').hidden = true;
+    $('path-results').innerHTML = '<p class="hint">Set A and B, then press Recommend band.</p>';
+    clearResultLayer();
+    updateLegend();
+    return;
+  }
   const field = getField();
   const sys = getSys();
   const { short, long } = analyzePath({
@@ -633,27 +780,30 @@ function runPath(fit = true) {
     field, sys, minTakeoffDeg: minTakeoff(),
   });
 
-  clearResultLayer();
-  updateLegend();
-  state.layers.result = makePath(state.a, state.b, short).addTo(state.map);
-  if (fit) {
-    // Frame the path without zooming so far out that the world repeats.
-    state.map.fitBounds(
-      L.latLngBounds([state.a.lat, state.a.lon], [state.b.lat, state.b.lon]),
-      { padding: [50, 50], maxZoom: 6 },
-    );
-  }
-
   // Each band: the better of short path and long path.
   const results = BANDS.map((b) => {
     const sp = evalPath(short.prep, b.mhz, sys);
     const lp = long ? evalPath(long.prep, b.mhz, sys) : null;
     const useLp = lp && lp.reliability > sp.reliability + 0.05;
-    return { band: b, r: useLp ? lp : sp, lp: useLp };
+    return { band: b, r: useLp ? lp : sp, lp: !!useLp };
   });
   const bestRes = results.reduce((x, y) => (y.r.reliability > x.r.reliability + 1e-6 ||
     (Math.abs(y.r.reliability - x.r.reliability) <= 1e-6 && y.r.snrDb > x.r.snrDb) ? y : x));
   const best = bestRes.r.reliability >= 0.2 ? bestRes : null;
+  const activeAnalysis = best && best.lp && long ? long : short;
+
+  const prevSelected = state.selectedPathBand;
+  clearResultLayer();
+  if (state.map && L) {
+    state.layers.result = makePath(state.a, state.b, activeAnalysis).addTo(state.map);
+    if (fit) {
+      // Frame the path without zooming so far out that the world repeats.
+      state.map.fitBounds(
+        L.latLngBounds([state.a.lat, state.a.lon], [state.b.lat, state.b.lon]),
+        { padding: [50, 50], maxZoom: 6 },
+      );
+    }
+  }
 
   const rows = results.map(({ band, r, lp }) => {
     const st = statusFor(r.reliability);
@@ -662,75 +812,98 @@ function runPath(fit = true) {
     const snr = r.mode && Number.isFinite(r.snrDb) && snrInBw(r.snrDb) > -60 ? `${Math.round(snrInBw(r.snrDb))} dB` : '—';
     const why = st !== 'open' ? whyClosed(r) : '';
     const cls = best && band.name === best.band.name ? 'row-best' : '';
-    return `<tr class="band-row ${cls}" data-freq="${band.mhz}"><td>${band.label}</td>` +
+    return `<tr class="band-row ${cls}" data-band="${band.name}" data-freq="${band.mhz}" tabindex="0" role="button" aria-pressed="false"><td>${band.label}</td>` +
       `<td><span class="pill ${st}">${st}</span>${why ? `<span class="why">${why}</span>` : ''}</td><td>${rel}</td>` +
       `<td class="snr">${snr}</td><td class="snr">${lp ? 'LP ' : ''}${modeLabel(r)}</td></tr>`;
   }).join('');
 
-  const lead = short.prep.modes.find((m) => m.layer === 'F2');
+  const lead = activeAnalysis.prep.modes.find((m) => m.layer === 'F2');
   const surfaces = lead && lead.grounds.length
     ? lead.grounds.map((g) => SURFACE[g.surface].label.toLowerCase()).join(', ')
     : 'single hop (no intermediate bounce)';
-  const luf = Number.isFinite(short.lufMhz) ? short.lufMhz.toFixed(1) : '—';
+  const luf = Number.isFinite(activeAnalysis.lufMhz) ? activeAnalysis.lufMhz.toFixed(1) : '—';
   const mode = modeByName($('in-mode').value);
-  const br = best ? best.r : null;
-  const budget = br && br.mode ? `
-    <table class="loss-table">
-      <tr><th colspan="2">Link budget, ${best.band.label} (${modeLabel(br)}, ${br.elevDeg.toFixed(0)}° takeoff)</th></tr>
-      <tr><td>Total path loss</td><td>${br.lossDb.toFixed(0)} dB</td></tr>
-      <tr><td>· of which D-layer absorption</td><td>${br.absorptionDb.toFixed(1)} dB</td></tr>
-      <tr><td>· of which ground reflections</td><td>${br.groundDb.toFixed(1)} dB</td></tr>
-      <tr><td>Antenna gains (both ends)</td><td>${br.gainDb.toFixed(1)} dBi</td></tr>
-      <tr><td>Noise at receiver (Fa)</td><td>${br.noiseFa.toFixed(0)} dB</td></tr>
-      <tr><td>Median SNR (${mode.bwHz} Hz)</td><td>${snrInBw(br.snrDb).toFixed(0)} dB</td></tr>
-    </table>` : '';
+  lastBestEntry = best;
+  lastPathSys = sys;
+  lastPathMode = mode;
+
+  const selectedEntry = prevSelected ? results.find((x) => x.band.name === prevSelected) : null;
+  const activeBudgetEntry = selectedEntry || best;
 
   $('path-results').innerHTML = `
     <div class="big">${best ? `${best.band.label}${best.lp ? ' (long path)' : ''}` : 'No usable band'}</div>
     <table>
-      <tr><td>Distance</td><td>${Math.round(short.distanceKm)} km, ${short.hopCount} F2 hop(s)</td></tr>
+      <tr><td>Distance</td><td>${Math.round(activeAnalysis.distanceKm)} km${activeAnalysis.longPath ? ' (long path)' : ''}, ${activeAnalysis.hopCount} F2 hop(s)</td></tr>
       <tr><td>Bearing A→B</td><td>${Math.round(short.bearingDeg)}° (long path ${Math.round((short.bearingDeg + 180) % 360)}°)</td></tr>
-      <tr><td>MUF / FOT / LUF</td><td>${short.mufMhz.toFixed(1)} / ${short.fotMhz.toFixed(1)} / ${luf} MHz</td></tr>
+      <tr><td>MUF / FOT / LUF</td><td>${activeAnalysis.mufMhz.toFixed(1)} / ${activeAnalysis.fotMhz.toFixed(1)} / ${luf} MHz</td></tr>
       <tr><td>Ground reflections</td><td>${surfaces}</td></tr>
     </table>
     <table>
       <tr><th>Band</th><th>Status</th><th>Rel.</th><th>SNR</th><th>Mode</th></tr>
       ${rows}
     </table>
-    ${budget}
-    <p class="hint">Rel. = chance ${mode.label} works now · SNR in ${mode.bwHz} Hz · click a band to map it from
+    <div id="path-budget">${renderLinkBudget(activeBudgetEntry, mode, sys)}</div>
+    <p class="hint">Rel. = chance ${mode.label} works now · SNR in ${mode.bwHz} Hz · tap a band to toggle its overlay from
       <span class="dot dot-a"></span>A and <span class="dot dot-b"></span>B.</p>`;
 
-  // Clicking a band row overlays the coverage footprint from A and from B.
+  // Clicking or pressing Enter/Space on a band row toggles the coverage overlay from A and B.
   for (const tr of $('path-results').querySelectorAll('.band-row')) {
-    tr.addEventListener('click', () => {
-      for (const r of $('path-results').querySelectorAll('.band-row')) r.classList.remove('selected');
-      tr.classList.add('selected');
-      showBandCoverage(Number(tr.dataset.freq));
+    const entry = results.find((x) => x.band.name === tr.dataset.band);
+    const toggle = () => selectPathBand(entry, tr, mode, sys);
+    tr.addEventListener('click', toggle);
+    tr.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
     });
   }
 
   $('path-results').insertAdjacentHTML('beforeend', renderBandChart(state.a, state.b));
+  wireBandChart();
+
+  if (selectedEntry) {
+    const tr = $('path-results').querySelector(`.band-row[data-band="${selectedEntry.band.name}"]`);
+    if (tr) {
+      tr.classList.add('selected');
+      tr.setAttribute('aria-pressed', 'true');
+      $('path-overlay-text').textContent = `Showing ${selectedEntry.band.label} overlay from A & B`;
+      $('path-overlay-bar').hidden = false;
+      showBandCoverage(selectedEntry.band.mhz);
+    }
+  } else {
+    state.selectedPathBand = null;
+    $('path-overlay-bar').hidden = true;
+    updateLegend();
+  }
 }
 
 // A 24-hour open/marginal/closed timeline for every band on the A–B path, so you
-// can see the best time to call. The ionosphere is recomputed each hour.
+// can see the best time to call. Recomputes short & long path each hour.
 function renderBandChart(a, b) {
   const HOURS = 24;
+  const tMs = state.timeUTC.getTime();
+  const inAnchorWindow = tMs >= state.anchorTime && tMs < state.anchorTime + HOURS * 3600000;
+  const startMs = inAnchorWindow ? state.anchorTime : Math.floor(tMs / 3600000) * 3600000;
+  const { r12 } = getConditions();
+  const stations = effectiveStations();
+  const nowMs = Date.now();
   const preps = [];
   const syss = [];
+  const times = [];
   for (let h = 0; h < HOURS; h++) {
-    const date = new Date(state.anchorTime + h * 3600000);
-    preps.push(preparePath({ lat1: a.lat, lon1: a.lon, lat2: b.lat, lon2: b.lon, field: getField(date), minTakeoffDeg: minTakeoff() }));
-    syss.push(getSys(date));
+    const date = new Date(startMs + h * 3600000);
+    const kp = kpForDate(date);
+    const field = ionoField({ date, r12, kp, stations, nowMs });
+    const sp = preparePath({ lat1: a.lat, lon1: a.lon, lat2: b.lat, lon2: b.lon, field, minTakeoffDeg: minTakeoff(), thorough: false });
+    const lp = preparePath({ lat1: a.lat, lon1: a.lon, lat2: b.lat, lon2: b.lon, field, minTakeoffDeg: minTakeoff(), longPath: true, thorough: false });
+    preps.push({ sp, lp });
+    syss.push(getSys(date, kp));
+    times.push(date);
   }
-  const nowH = Math.round((state.timeUTC.getTime() - state.anchorTime) / 3600000);
-  const anchorH = state.anchorTime / 3600000 + a.lon / 15; // local-at-A hour of column 0
-  const anchorUtcH = new Date(state.anchorTime).getUTCHours();
+  const activeH = Math.round((tMs - startMs) / 3600000);
+  const startLocalH = startMs / 3600000 + a.lon / 15; // local-at-A hour of column 0
 
   let head = '<tr><th class="blabel"></th>';
   for (let h = 0; h < HOURS; h++) {
-    const lh = ((Math.floor(anchorH + h) % 24) + 24) % 24;
+    const lh = ((Math.floor(startLocalH + h) % 24) + 24) % 24;
     head += `<th class="hr">${h % 6 === 0 ? String(lh).padStart(2, '0') : ''}</th>`;
   }
   head += '</tr>';
@@ -739,16 +912,53 @@ function renderBandChart(a, b) {
   for (const band of [...BANDS].reverse()) { // highest band on top
     body += `<tr><td class="blabel">${band.label}</td>`;
     for (let h = 0; h < HOURS; h++) {
-      const rel = evalPath(preps[h], band.mhz, syss[h]).reliability;
-      const utc = String((anchorUtcH + h) % 24).padStart(2, '0');
-      body += `<td class="cell ${statusFor(rel)}${h === nowH ? ' now' : ''}" title="${band.label} ${utc}:00 UTC — ${Math.round(rel * 100)}%"></td>`;
+      const sp = evalPath(preps[h].sp, band.mhz, syss[h]);
+      const lp = evalPath(preps[h].lp, band.mhz, syss[h]);
+      const rel = lp.reliability > sp.reliability + 0.05 ? lp.reliability : sp.reliability;
+      const st = statusFor(rel);
+      const pct = Math.round(rel * 100);
+      const utc = String(times[h].getUTCHours()).padStart(2, '0');
+      const lh = String(((Math.floor(startLocalH + h) % 24) + 24) % 24).padStart(2, '0');
+      body += `<td class="cell ${st}${h === activeH ? ' now' : ''}" data-t="${times[h].getTime()}" data-band="${band.label}" data-rel="${pct}" data-st="${st}" data-utc="${utc}:00" data-local="${lh}:00" title="${band.label} ${utc}:00 UTC (${lh}:00 site) — ${pct}%"></td>`;
     }
     body += '</tr>';
   }
   return `<div class="bandchart">
-    <div class="hint" style="margin:8px 0 4px">Next 24 h on this path — <span style="color:var(--good)">open</span> (≥50 %) /
-      <span style="color:var(--warn)">marginal</span> (20–50 %) / closed. Hours = solar time at A; hover a cell for UTC.</div>
-    <table>${head}${body}</table></div>`;
+    <div class="hint bandchart-hint">24 h on this path — <span class="lbl-open">open</span> (≥50 %) /
+      <span class="lbl-marginal">marginal</span> (20–50 %) / closed. Hours = solar time at A; tap a cell for UTC.</div>
+    <table>${head}${body}</table>
+    <div class="bandchart-readout" id="bandchart-readout" hidden>
+      <span id="bandchart-readout-text"></span>
+      <button type="button" id="btn-chart-goto" class="ghost">Go to hour</button>
+    </div>
+  </div>`;
+}
+
+function wireBandChart() {
+  const chart = $('path-results').querySelector('.bandchart');
+  if (!chart) return;
+  let pickedTime = null;
+  for (const cell of chart.querySelectorAll('.cell')) {
+    cell.addEventListener('click', () => {
+      for (const c of chart.querySelectorAll('.cell.active')) c.classList.remove('active');
+      cell.classList.add('active');
+      pickedTime = Number(cell.dataset.t);
+      $('bandchart-readout-text').textContent =
+        `${cell.dataset.band} · ${cell.dataset.utc} UTC (${cell.dataset.local} site) — ${cell.dataset.rel}% ${cell.dataset.st}`;
+      $('bandchart-readout').hidden = false;
+    });
+  }
+  const goBtn = $('btn-chart-goto');
+  if (goBtn) {
+    goBtn.addEventListener('click', () => {
+      if (!Number.isFinite(pickedTime)) return;
+      state.timeUTC = new Date(pickedTime);
+      applyIndicesForTime();
+      renderTimeInput();
+      redrawTerminator();
+      refreshActive();
+    });
+  }
 }
 
 function clearBandCoverage() {
@@ -759,6 +969,7 @@ function clearBandCoverage() {
 }
 
 async function showBandCoverage(freqMhz) {
+  if (!state.map || !L) return;
   const pts = [state.a, state.b].filter(Boolean);
   const colours = ['#3fb950', '#f7a32f'];
   const token = ++state.tokens.pathCoverage;
@@ -768,7 +979,7 @@ async function showBandCoverage(freqMhz) {
   } catch {
     return;
   }
-  if (token !== state.tokens.pathCoverage || state.mode !== 'path') return;
+  if (token !== state.tokens.pathCoverage || state.mode !== 'path' || !state.selectedPathBand) return;
   clearBandCoverage();
   const grp = L.layerGroup();
   results.forEach(([g], i) => makeFootprintRaster(g, { color: colours[i], opacity: 0.45 }).addTo(grp));
@@ -785,7 +996,7 @@ function geolocate(which) {
     (pos) => {
       const p = { lat: +pos.coords.latitude.toFixed(3), lon: +pos.coords.longitude.toFixed(3) };
       setPoint(which, p);
-      state.map.setView([p.lat, p.lon], 5);
+      if (state.map) state.map.setView([p.lat, p.lon], 5);
     },
     (err) => toast('Could not get location: ' + err.message),
     { enableHighAccuracy: false, timeout: 8000 },
@@ -795,6 +1006,7 @@ function geolocate(which) {
 // --- Layer toggles -------------------------------------------------------
 
 function toggleKc2g() {
+  if (!state.map || !L) return;
   if ($('lyr-kc2g').checked) {
     state.layers.kc2g = makeKc2gOverlay(() => {
       $('lyr-kc2g').checked = false;
@@ -807,11 +1019,12 @@ function toggleKc2g() {
 }
 
 function redrawIonosondes() {
+  if (!state.map || !L) return;
   if (state.layers.iono) { state.map.removeLayer(state.layers.iono); state.layers.iono = null; }
   if (!$('lyr-iono').checked || !state.stations) return;
   // Compare each station with the plain monthly-median model (no assimilation).
   const { r12, kp } = getConditions();
-  const median = ionoField({ date: new Date(), r12, kp, stations: null });
+  const median = ionoField({ date: state.timeUTC, r12, kp, stations: null });
   state.layers.iono = makeIonosondeMarkers(state.stations, (la, lo) => median.at(la, lo).foF2).addTo(state.map);
 }
 
@@ -819,18 +1032,23 @@ function redrawIonosondes() {
 
 function setMode(mode) {
   state.mode = mode;
-  state.picking = null;
+  stopPicking(false);
   $('tab-coverage').classList.toggle('active', mode === 'coverage');
   $('tab-path').classList.toggle('active', mode === 'path');
+  $('tab-coverage').setAttribute('aria-selected', String(mode === 'coverage'));
+  $('tab-path').setAttribute('aria-selected', String(mode === 'path'));
   $('mode-coverage').classList.toggle('hidden', mode !== 'coverage');
   $('mode-path').classList.toggle('hidden', mode !== 'path');
-  state.map.closePopup();
+  if (state.map) state.map.closePopup();
   renderTimeInput(); // the active site (and thus local-time zone) may have changed
   if (mode === 'path') {
     state.tokens.coverage++; // drop any in-flight coverage result
     clearBandLayers();
-    updateLegend();
+    if (state.a && state.b) runPath(false);
+    else updateLegend();
   } else {
+    state.selectedPathBand = null;
+    $('path-overlay-bar').hidden = true;
     clearResultLayer();
     renderActiveBands();
   }
@@ -842,6 +1060,7 @@ function setView(view) {
   $('view-bands').classList.toggle('active', view === 'bands');
   $('view-best').classList.toggle('active', view === 'best');
   $('band-toggles').classList.toggle('disabled', view === 'best');
+  syncBandChips();
   renderActiveBands();
   persist();
 }
@@ -889,6 +1108,7 @@ function initBandToggles() {
     chip.type = 'button';
     chip.className = 'band-chip';
     chip.dataset.band = b.name;
+    chip.setAttribute('aria-pressed', 'false');
     const sw = document.createElement('span');
     sw.className = 'chip-sw';
     sw.style.background = b.color; // JS-set style is CSP-safe
@@ -905,12 +1125,13 @@ function syncBandChips() {
     const b = BANDS.find((x) => x.name === chip.dataset.band);
     const on = state.activeBands.has(b.name);
     chip.classList.toggle('on', on);
+    chip.setAttribute('aria-pressed', String(on));
     chip.style.borderColor = on ? b.color : '';
   }
+  $('btn-clear-bands').hidden = state.activeBands.size === 0 || state.view === 'best';
 }
 
 function toggleBand(band) {
-  if (!state.tx) { $('coverage-results').innerHTML = '<p class="hint">Set a TX site first.</p>'; return; }
   if (state.activeBands.has(band.name)) state.activeBands.delete(band.name);
   else state.activeBands.add(band.name);
   syncBandChips();
@@ -986,9 +1207,13 @@ function restore() {
     if (s.v === 'best' || s.v === 'bands') state.view = s.v;
     if (s.t && !Number.isNaN(Date.parse(s.t))) {
       state.timeUTC = new Date(Date.parse(s.t));
+      state.anchorTime = state.timeUTC.getTime();
     }
     // Returning visitors already have their station set up: show just its summary.
-    if (loadSaved()) $('panel-station').classList.add('collapsed');
+    if (loadSaved()) {
+      $('panel-station').classList.add('collapsed');
+      $('panel-station').querySelector('.panel-head-btn')?.setAttribute('aria-expanded', 'false');
+    }
   } finally {
     state.restoring = false;
   }
@@ -996,7 +1221,29 @@ function restore() {
   $('view-best').classList.toggle('active', state.view === 'best');
   $('band-toggles').classList.toggle('disabled', state.view === 'best');
   if (s.m === 'path') setMode('path');
-  if (state.tx) state.map.setView([state.tx.lat, state.tx.lon], 3);
+  if (state.tx && state.map) state.map.setView([state.tx.lat, state.tx.lon], 3);
+}
+
+function swapAB() {
+  const prevA = state.a ? { ...state.a } : null;
+  const prevB = state.b ? { ...state.b } : null;
+  const clearMarker = (w) => {
+    const entry = state.markers[w];
+    if (entry && state.map) {
+      state.map.removeLayer(entry.main);
+      entry.ghosts.forEach((g) => state.map.removeLayer(g));
+    }
+    delete state.markers[w];
+    state[w] = null;
+    showCoords(w);
+  };
+  state.restoring = true;
+  if (prevB) setPoint('a', prevB); else clearMarker('a');
+  if (prevA) setPoint('b', prevA); else clearMarker('b');
+  state.restoring = false;
+  renderTimeInput();
+  if (state.mode === 'path') runPath(true);
+  persist();
 }
 
 async function shareLink() {
@@ -1025,9 +1272,15 @@ function wire() {
   $('tab-path').addEventListener('click', () => setMode('path'));
   $('view-bands').addEventListener('click', () => setView('bands'));
   $('view-best').addEventListener('click', () => setView('best'));
+  $('btn-clear-bands').addEventListener('click', () => {
+    state.activeBands.clear();
+    syncBandChips();
+    renderActiveBands();
+    persist();
+  });
 
   for (const w of ['tx', 'a', 'b']) {
-    $(`btn-pick-${w}`).addEventListener('click', () => { state.picking = w; toast(`Click the map to place ${PIN_LABEL[w]}`); });
+    $(`btn-pick-${w}`).addEventListener('click', () => startPicking(w));
     const input = $(`loc-${w}`);
     const apply = () => {
       if (!input.value.trim()) { input.classList.remove('bad'); return; }
@@ -1036,23 +1289,45 @@ function wire() {
       if (!p) return;
       input.value = '';
       setPoint(w, p);
-      state.map.setView([p.lat, p.lon], Math.max(state.map.getZoom(), 4));
+      if (state.map) state.map.setView([p.lat, p.lon], Math.max(state.map.getZoom(), 4));
       if (w !== 'tx' && state.a && state.b && state.mode === 'path') runPath(true);
     };
     input.addEventListener('change', apply);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
   }
+  $('btn-pick-cancel').addEventListener('click', () => stopPicking(true));
   $('btn-loc-tx').addEventListener('click', () => geolocate('tx'));
   $('btn-loc-a').addEventListener('click', () => geolocate('a'));
+  $('btn-loc-b').addEventListener('click', () => geolocate('b'));
 
   $('btn-run-path').addEventListener('click', () => runPath(true));
+  $('btn-swap-ab').addEventListener('click', swapAB);
+  $('btn-clear-path-band').addEventListener('click', clearPathBandSelection);
 
   // Inputs that change conditions update whichever mode is active.
   const refresh = refreshActive;
-  for (const id of ['in-power', 'in-takeoff', 'in-mode', 'in-ssn', 'in-kp', 'in-sfi',
+  for (const id of ['in-power', 'in-takeoff', 'in-mode',
     'in-ant', 'in-ant-h', 'in-rx-ant', 'in-rx-ant-h', 'in-noise', 'lyr-clutter']) {
     $(id).addEventListener('change', refresh);
   }
+  for (const id of ['in-ssn', 'in-kp']) {
+    $(id).addEventListener('change', () => {
+      state.manualConditions = true;
+      syncManualUi();
+      refreshActive();
+    });
+  }
+  $('btn-live-cond').addEventListener('click', () => {
+    state.manualConditions = false;
+    if (state.liveSolar) {
+      $('in-ssn').value = state.liveSolar.r12;
+      if (state.liveSolar.sfi != null) $('in-sfi').value = state.liveSolar.sfi;
+      $('in-kp').value = state.liveSolar.kp;
+    }
+    applyIndicesForTime();
+    syncManualUi();
+    refreshActive();
+  });
 
   $('time-slider').addEventListener('input', onSlider);
   const stepSlider = (delta) => {
@@ -1062,7 +1337,12 @@ function wire() {
   };
   $('btn-step-back').addEventListener('click', () => stepSlider(-1));
   $('btn-step-fwd').addEventListener('click', () => stepSlider(1));
-  $('btn-refresh-solar').addEventListener('click', () => { loadSolar(); loadIonosondes(); });
+  $('btn-refresh-solar').addEventListener('click', () => {
+    state.manualConditions = false;
+    syncManualUi();
+    loadSolar();
+    loadIonosondes();
+  });
   $('btn-now').addEventListener('click', () => {
     state.anchorTime = Date.now();
     state.timeUTC = new Date();
@@ -1077,6 +1357,10 @@ function wire() {
   $('lyr-terminator').addEventListener('change', redrawTerminator);
   $('lyr-kc2g').addEventListener('change', toggleKc2g);
   $('lyr-iono').addEventListener('change', redrawIonosondes);
+  $('btn-layers-toggle').addEventListener('click', () => {
+    const collapsed = $('layer-btns').classList.toggle('mobile-collapsed');
+    $('btn-layers-toggle').setAttribute('aria-expanded', String(!collapsed));
+  });
 
   $('btn-share').addEventListener('click', shareLink);
   $('btn-about').addEventListener('click', () => $('about').showModal());
@@ -1086,9 +1370,13 @@ function wire() {
   $('btn-collapse').addEventListener('click', () => setCollapsed(true));
   $('btn-expand').addEventListener('click', () => setCollapsed(false));
 
-  // Collapsible sidebar sections (state remembered).
-  for (const head of document.querySelectorAll('.panel.collapsible .panel-head')) {
-    head.addEventListener('click', () => head.parentElement.classList.toggle('collapsed'));
+  // Collapsible sidebar sections.
+  for (const btn of document.querySelectorAll('.panel.collapsible .panel-head-btn')) {
+    btn.addEventListener('click', () => {
+      const panel = btn.closest('.panel');
+      const collapsed = panel.classList.toggle('collapsed');
+      btn.setAttribute('aria-expanded', String(!collapsed));
+    });
   }
 }
 
@@ -1096,7 +1384,7 @@ function setCollapsed(collapsed) {
   document.getElementById('app').classList.toggle('collapsed', collapsed);
   $('btn-expand').hidden = !collapsed;
   // Leaflet needs to recompute size after the container width changes.
-  setTimeout(() => state.map.invalidateSize(), 220);
+  if (state.map) setTimeout(() => state.map.invalidateSize(), 220);
 }
 
 function registerServiceWorker() {

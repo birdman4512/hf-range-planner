@@ -99,16 +99,16 @@ export function f2Dmax(c) {
   const x = Math.max(2, c.foF2 / Math.max(0.3, c.foE));
   const M = c.M3000;
   const B = M - 0.124 + (M * M - 4) * (0.0215 + 0.005 * Math.sin(7.854 / x - 1.9635));
-  const dmax = 4780 + (12610 + 2140 / x ** 2 - 49720 / x ** 4 + 688900 / x ** 6) * (1 / B - 0.303);
-  return { B, dmax: Math.max(2500, Math.min(4000, dmax)) };
+  const dmaxRaw = Math.max(2500, 4780 + (12610 + 2140 / x ** 2 - 49720 / x ** 4 + 688900 / x ** 6) * (1 / B - 0.303));
+  return { B, dmax: Math.min(4000, dmaxRaw), dmaxRaw };
 }
 
 /** P.1240 basic F2 MUF (MHz) for a hop of ground length d at control point c. */
 export function f2BasicMuf(d, c) {
-  const { B, dmax } = f2Dmax(c);
-  const Z = Math.max(-1, Math.min(1, 1 - 2 * d / dmax));
-  const Z3 = Math.max(-1, Math.min(1, 1 - 6000 / dmax));
-  return (1 + (cd(Z) / cd(Z3)) * (B - 1)) * c.foF2 + (c.fH / 2) * Math.max(0, 1 - d / dmax);
+  const { B, dmaxRaw } = f2Dmax(c);
+  const Z = Math.max(-1, Math.min(1, 1 - 2 * d / dmaxRaw));
+  const Z3 = Math.max(-1, Math.min(1, 1 - 6000 / dmaxRaw));
+  return (1 + (cd(Z) / cd(Z3)) * (B - 1)) * c.foF2 + (c.fH / 2) * Math.max(0, 1 - d / dmaxRaw);
 }
 
 // --- Statistics ------------------------------------------------------------------
@@ -156,9 +156,8 @@ function buildMode(p, field, layer, n, minElev) {
   const g = hopGeometry(dHop, h);
   if (g.takeoffDeg < minElev - 1e-9) return null;
 
-  // Basic MUF: P.533 control-point rule — for long paths only the hops nearest
-  // each terminal set the MUF; otherwise every hop counts.
-  const mufIdx = n > 2 && D > 4000 ? [0, n - 1] : ctrls.map((_, i) => i);
+  // Basic MUF: evaluate every hop's control point so mid-path night troughs are respected.
+  const mufIdx = ctrls.map((_, i) => i);
   let fb = Infinity, sigma = 0, fScreen = 0;
   const sec110 = secIncidence(g.takeoffDeg, H_D);
   for (const i of mufIdx) {
@@ -349,6 +348,7 @@ export function combineModes({ terms, noiseFa, req }, cal = CALIBRATION) {
       reliability: rel, snrDb: snrMed, snrOpen, mode: t.mode, pIon: t.pIon,
       lossDb: t.lfs + li + t.lg + LZ_DB + t.lmMed,
       absorptionDb: li, groundDb: t.lg, gainDb: t.gain, noiseFa, elevDeg: t.mode.elevDeg,
+      calOffsetDb: cal.systemOffsetDb,
     };
   }
   if (!best) return { reliability: 0, snrDb: -Infinity, mode: null, limit: 'screened', noiseFa };
@@ -436,7 +436,7 @@ export function coverageGrids({ txLat, txLon, freqsMhz, field, sys, minTakeoffDe
     for (let iLon = 0; iLon < nLon; iLon++) {
       const lon = -180 + iLon * lonStep;
       const d = greatCircleKm(txLat, txLon, lat, lon);
-      if (d < 80 || d > MAX_PATH_KM) continue;
+      if (d > MAX_PATH_KM + 20) continue;
       const key = iLat * nLon + iLon;
       let prep = prepCache && prepCache.get(key);
       if (!prep) {

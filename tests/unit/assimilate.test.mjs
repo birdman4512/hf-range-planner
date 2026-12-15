@@ -74,3 +74,24 @@ test('assimilated field matches stations and carries higher confidence near them
   // Narrower MUF spread over Europe (dense ionosondes) than over the South Pacific.
   assert.ok(f.at(50, 10).sigma < f.at(-40, -130).sigma);
 });
+
+test('sporadic-E foEs is not shrunk by missing confidence and antipode dot clamp is safe', () => {
+  const now = Date.now();
+  const m = modelFor(new Date(now));
+  const base = [
+    [40, -100], [50, 10], [-30, 150], [35, 140], [-25, -50], [60, 20],
+  ].map(([la, lo], i) => {
+    const v = m(la, lo);
+    return {
+      station: { code: `S${i}`, name: `S${i}`, latitude: la, longitude: lo },
+      time: new Date(now).toISOString(),
+      fof2: v.f0 + (v.f100 - v.f0) * 0.6,
+      md: 3.1,
+      foes: i === 0 ? 10.0 : null,
+    };
+  });
+  const st = parseStations(base, now);
+  const f = buildIonoField({ date: new Date(now), r12: 60, kp: 2, stations: st, nowMs: now });
+  assert.ok(f.at(40, -100).foEs > 8.5, `expected preserved foEs near station, got ${f.at(40, -100).foEs}`);
+  assert.ok(Number.isFinite(f.at(-40, 80).foEs));
+});

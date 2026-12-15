@@ -5,7 +5,7 @@
 //
 // NOTE: bump CACHE whenever the precached shell list changes.
 
-const CACHE = 'hf-range-planner-v20';
+const CACHE = 'hf-range-planner-v21';
 const SHELL = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const SHELL = [
   './app.js',
   './manifest.webmanifest',
   './icon.svg',
+  './icon-180.png',
   './icon-192.png',
   './icon-512.png',
   './src/geo.js',
@@ -31,9 +32,17 @@ const SHELL = [
   './src/data/igrf.js',
   './src/data/landmask.js',
 ];
+const VENDOR = [
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(SHELL).then(() => Promise.allSettled(VENDOR.map((u) => c.add(u)))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -48,7 +57,19 @@ self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return; // let cross-origin hit network
+  if (url.origin === 'https://unpkg.com' && url.pathname.startsWith('/leaflet@1.9.4/')) {
+    e.respondWith(
+      caches.match(request).then((hit) => hit || fetch(request).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(request, copy));
+        }
+        return res;
+      }))
+    );
+    return;
+  }
+  if (url.origin !== self.location.origin) return; // let other cross-origin hit network
   if (url.pathname.startsWith('/api/')) return;      // live data: never cache or fall back to the shell
 
   // Network-first: fetch fresh, cache a copy, fall back to cache when offline.

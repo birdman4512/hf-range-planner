@@ -1,7 +1,7 @@
 // overlays.js — Leaflet rendering helpers (terminator, KC2G reference, footprint,
 // path). Uses the global `L` provided by the Leaflet script tag.
 
-import { terminatorPolyline, nightPolygon, intermediatePoint } from './geo.js';
+import { terminatorPolyline, nightPolygon, destinationPoint } from './geo.js';
 import { bestBandAt } from './propagation.js';
 
 const L = window.L;
@@ -29,7 +29,7 @@ export function makeTerminator(subsolar) {
     }));
     items.push(L.circleMarker([subsolar.lat, subsolar.lon + d], {
       radius: 6, color: '#ffd451', fillColor: '#ffd451', fillOpacity: 0.9, weight: 1,
-    }).bindTooltip('Subsolar point (local noon)'));
+    }).bindPopup('Subsolar point (local noon)'));
   }
   return L.layerGroup(items);
 }
@@ -120,19 +120,24 @@ const relAlpha = (rel, maxA) => (rel < 0.05 ? 0 : Math.round(maxA * (0.25 + 0.75
  * `pixel(k)` returns [r, g, b, a] for cell k (row-major from −90° lat) or null.
  */
 function gridRaster(nLat, nLon, pixel) {
-  // Equirectangular source canvas (lat +90 at the top row).
+  // Equirectangular source canvas (lat +90 at the top row; extra wrap column at +180°).
   const eq = document.createElement('canvas');
-  eq.width = nLon; eq.height = nLat;
+  const w = nLon + 1;
+  eq.width = w; eq.height = nLat;
   const ectx = eq.getContext('2d');
-  const id = ectx.createImageData(nLon, nLat);
+  const id = ectx.createImageData(w, nLat);
   for (let iLat = 0; iLat < nLat; iLat++) {
     const y = nLat - 1 - iLat;
     for (let iLon = 0; iLon < nLon; iLon++) {
       const px = pixel(iLat * nLon + iLon);
       if (!px) continue;
-      const p = (y * nLon + iLon) * 4;
+      const p = (y * w + iLon) * 4;
       id.data[p] = px[0]; id.data[p + 1] = px[1]; id.data[p + 2] = px[2]; id.data[p + 3] = px[3];
     }
+    // Duplicate -180° column at +180° so bilinear filtering wraps seamlessly.
+    const p0 = (y * w) * 4, pEnd = (y * w + nLon) * 4;
+    id.data[pEnd] = id.data[p0]; id.data[pEnd + 1] = id.data[p0 + 1];
+    id.data[pEnd + 2] = id.data[p0 + 2]; id.data[pEnd + 3] = id.data[p0 + 3];
   }
   ectx.putImageData(id, 0, 0);
 
@@ -146,7 +151,7 @@ function gridRaster(nLat, nLon, pixel) {
   for (let j = 0; j < H; j++) {
     const my = yTop - (2 * yTop) * (j / (H - 1));
     const lat = (2 * Math.atan(Math.exp(my)) - Math.PI / 2) * 180 / Math.PI;
-    const srcRow = Math.max(0, Math.min(nLat - 1, ((90 - lat) / 180) * nLat));
+    const srcRow = Math.max(0, Math.min(nLat - 1, ((90 - lat) / 180) * (nLat - 1)));
     ctx.drawImage(eq, 0, srcRow, nLon, 1, 0, j, W, 1);
   }
 
@@ -204,22 +209,27 @@ export function makeLegend() {
   return ctl;
 }
 
-/** Render a great-circle path with hop reflection points, on every world copy. */
+/** Render a great-circle path (short or long) with hop reflection points, on every world copy. */
 export function makePath(a, b, analysis) {
   const items = [];
-  // Sample the great circle so the line passes through the reflection points.
   const pts = [];
-  for (let i = 0; i <= 64; i++) pts.push(intermediatePoint(a.lat, a.lon, b.lat, b.lon, i / 64));
+  for (let i = 0; i <= 64; i++) {
+    pts.push(destinationPoint(a.lat, a.lon, analysis.bearingDeg, (i / 64) * analysis.distanceKm));
+  }
   const line = unwrapLon(pts);
   for (const d of WORLD_COPIES) {
     items.push(L.polyline(shiftLon(line, d), { color: '#2f81f7', weight: 3, opacity: 0.9 }));
     for (const [lat, lon] of analysis.groundPoints) {
-      // Put each marker on the same world copy as the unwrapped line.
-      const near = line.reduce((x, p) => (Math.abs(p[0] - lat) < Math.abs(x[0] - lat) ? p : x));
+      // Put each marker on the same world copy as the nearest unwrapped line vertex.
+      const near = line.reduce((best, p) => {
+        const dLon = ((((lon - p[1]) + 180) % 360) + 360) % 360 - 180;
+        const d2 = (lat - p[0]) ** 2 + dLon * dLon;
+        return d2 < best.d2 ? { p, d2 } : best;
+      }, { p: line[0], d2: Infinity }).p;
       const lw = lon + 360 * Math.round((near[1] - lon) / 360);
       items.push(L.circleMarker([lat, lw + d], {
-        radius: 4, color: '#f7a32f', fillColor: '#f7a32f', fillOpacity: 0.9, weight: 1,
-      }).bindTooltip('Ground reflection'));
+        radius: 5, color: '#f7a32f', fillColor: '#f7a32f', fillOpacity: 0.9, weight: 1,
+      }).bindPopup('Ground reflection'));
     }
   }
   return L.layerGroup(items);
@@ -247,7 +257,7 @@ export function makeIonosondeMarkers(stations, modelAt = null) {
     for (const d of WORLD_COPIES) {
       items.push(L.circleMarker([s.lat, s.lon + d], {
         radius: 5, color: '#0e1116', weight: 1, fillColor: colour(s.foF2), fillOpacity: 0.95,
-      }).bindTooltip(tip));
+      }).bindPopup(tip));
     }
   }
   return L.layerGroup(items);

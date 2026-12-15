@@ -261,7 +261,8 @@ export function buildIonoField({ date, r12, kp = 0, stations = null, nowMs = Dat
 const fieldCache = new Map();
 /** Cached buildIonoField keyed on time (to the minute), indices and station set. */
 export function ionoField(p) {
-  const key = [Math.round(p.date.getTime() / 60000), p.r12, p.kp, p.stations ? p.stations.version : 0].join('|');
+  const nowBucket = p.stations ? Math.round((p.nowMs || Date.now()) / 300e3) : 0;
+  const key = [Math.round(p.date.getTime() / 60000), p.r12, p.kp, p.stations ? p.stations.version : 0, nowBucket].join('|');
   if (fieldCache.has(key)) return fieldCache.get(key);
   const f = buildIonoField(p);
   fieldCache.set(key, f);

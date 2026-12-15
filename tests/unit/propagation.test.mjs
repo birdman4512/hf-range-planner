@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   maxHopGroundKm, hopGeometry, f2BasicMuf, f2Dmax, phi, preparePath, evalPath, analyzePath,
-  coverageGrids, statusFor, disturbanceAbsDb, pathMuf, bestBandAt,
+  coverageGrids, statusFor, disturbanceAbsDb, pathMuf, bestBandAt, CALIBRATION,
 } from '../../src/propagation.js';
 import { buildIonoField } from '../../src/iono.js';
 import { reflectionLossDb, classifySurface, isLand } from '../../src/clutter.js';
@@ -24,13 +24,19 @@ test('single-hop geometry: max range, M-factor, slant length', () => {
   assert.ok(far.slantKm > 3000 && far.slantKm < 3400, `slant ${far.slantKm}`);
 });
 
-test('P.1240 MUF: foF2 + fH/2 at vertical, ≈ B·foF2 at 3000 km', () => {
+test('P.1240 MUF: foF2 + fH/2 at vertical, ≈ B·foF2 at 3000 km, unclamped dmaxRaw', () => {
   const c = { foF2: 8, foE: 3, M3000: 3.2, fH: 1.2 };
   assert.ok(Math.abs(f2BasicMuf(0, c) - (8 + 0.6)) < 0.05);
-  const { B, dmax } = f2Dmax(c);
+  const { B, dmax, dmaxRaw } = f2Dmax(c);
   assert.ok(dmax <= 4000 && dmax >= 2500);
-  assert.ok(Math.abs(f2BasicMuf(3000, c) - (B * 8 + 0.6 * (1 - 3000 / dmax))) < 0.05);
+  assert.ok(dmaxRaw >= dmax);
+  assert.ok(Math.abs(f2BasicMuf(3000, c) - (B * 8 + 0.6 * (1 - 3000 / dmaxRaw))) < 0.05);
   assert.ok(f2BasicMuf(3500, c) > f2BasicMuf(1000, c));
+  // Lower M(3000)F2 yields larger dmaxRaw and lower 1500 km MUF instead of clamping to 4000 km.
+  const lowM = { foF2: 6, foE: 2.5, M3000: 2.5, fH: 1.2 };
+  const midM = { foF2: 6, foE: 2.5, M3000: 2.8, fH: 1.2 };
+  assert.ok(f2Dmax(lowM).dmaxRaw > f2Dmax(midM).dmaxRaw);
+  assert.ok(f2BasicMuf(1500, midM) > f2BasicMuf(1500, lowM) + 1.0);
 });
 
 test('normal CDF', () => {
@@ -155,4 +161,16 @@ test('best band per cell: highest reliability, near-ties go to the higher band',
   assert.deepEqual(bestBandAt(grids, 0), { index: 1, value: 250 });
   assert.deepEqual(bestBandAt(grids, 1), { index: 0, value: 255 });
   assert.equal(bestBandAt(grids, 2).index, -1);
+});
+
+test('evalPath exposes calibration offset and coverageGrids covers NVIS near TX', () => {
+  const f = field('2026-03-20T19:00:00Z');
+  const p = preparePath({ lat1: 40, lon1: -105, lat2: 42.6, lon2: -104.5, field: f });
+  const r = evalPath(p, 7.1, sys());
+  assert.equal(r.calOffsetDb, CALIBRATION.systemOffsetDb);
+  // Grid cell directly at (39°, -105°) is ~111 km, and (40°, -105°) if on grid (step 10) is 0 km:
+  const [g] = coverageGrids({ txLat: 40, txLon: -100, freqsMhz: [7.1], field: f, sys: sys({ txAnt: { type: 'dipole', heightM: 6 } }), latStep: 10, lonStep: 10 });
+  const iLat = Math.round((40 + 90) / 10);
+  const iLon = Math.round((-100 + 180) / 10);
+  assert.ok(g.cells[iLat * g.nLon + iLon] > 128, 'cell directly at TX should have NVIS coverage');
 });

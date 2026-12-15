@@ -93,12 +93,16 @@ export function fitEffectiveR(obs) {
  */
 export function computeAssimilation({ date, r12, stations, nowMs, modelFor }) {
   if (!stations || stations.length < ASSIM.MIN_STATIONS) return null;
-  const tObs = stations.reduce((a, s) => a + s.timeMs, 0) / stations.length;
-  const model = modelFor(new Date(tObs));
+  const models = new Map();
+  const modelAtTime = (tMs) => {
+    const bucket = Math.round(tMs / 600e3) * 600e3;
+    if (!models.has(bucket)) models.set(bucket, modelFor(new Date(bucket)));
+    return models.get(bucket);
+  };
   const fetched = stations.fetchedMs || nowMs;
 
   let obs = stations.map((s) => {
-    const m = model(s.lat, s.lon);
+    const m = modelAtTime(s.timeMs)(s.lat, s.lon);
     const fresh = Math.exp(-Math.max(0, fetched - s.timeMs) / 3600e3 / 1.5);
     return { ...s, ...m, w: s.quality * fresh };
   });
@@ -123,8 +127,8 @@ export function computeAssimilation({ date, r12, stations, nowMs, modelFor }) {
       rF: Math.log(o.foF2 / fR),
       rM: Number.isFinite(o.M3000) ? Math.max(-0.25, Math.min(0.25, Math.log(o.M3000 / mR))) : NaN,
       q: o.w,
+      quality: o.quality,
       foEs: o.foEs,
-      wEs: o.w * Math.exp(-Math.abs(T - o.timeMs) / 3600e3 / ASSIM.TAU_ES_H),
     };
   });
 
@@ -143,9 +147,11 @@ export function computeAssimilation({ date, r12, stations, nowMs, modelFor }) {
       const m = gpM ? gpM.predict(u, T) : { mean: 0 };
       let es = 0;
       for (const p of pts) {
-        if (!Number.isFinite(p.foEs)) continue;
-        const ang = Math.acos(Math.min(1, u[0] * p.u[0] + u[1] * p.u[1] + u[2] * p.u[2]));
-        const e = p.foEs * Math.exp(-kEs * ang * ang) * p.wEs;
+        if (!Number.isFinite(p.foEs) || p.quality < 0.25) continue;
+        const dot = Math.max(-1, Math.min(1, u[0] * p.u[0] + u[1] * p.u[1] + u[2] * p.u[2]));
+        const ang = Math.acos(dot);
+        const ageDecay = Math.exp(-Math.abs(T - p.t) / 3600e3 / ASSIM.TAU_ES_H);
+        const e = p.foEs * Math.exp(-kEs * ang * ang) * ageDecay;
         if (e > es) es = e;
       }
       return {

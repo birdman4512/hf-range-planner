@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'none';
     base-uri 'self';
@@ -46,11 +46,11 @@
       <!-- Primary intent: view coverage, or understand a path -->
       <section class="panel panel-mode" id="panel-mode">
         <div class="tabs" role="tablist">
-          <button type="button" class="tab active" id="tab-coverage" role="tab">
+          <button type="button" class="tab active" id="tab-coverage" role="tab" aria-selected="true" aria-controls="mode-coverage">
             <span class="tab-title">Coverage</span>
             <span class="tab-sub">Where does a band reach?</span>
           </button>
-          <button type="button" class="tab" id="tab-path" role="tab">
+          <button type="button" class="tab" id="tab-path" role="tab" aria-selected="false" aria-controls="mode-path">
             <span class="tab-title">Path / Band</span>
             <span class="tab-sub">Best band for A→B?</span>
           </button>
@@ -70,6 +70,10 @@
           <div class="view-switch" role="group" aria-label="Coverage view">
             <button type="button" id="view-bands" class="seg active" title="Map each selected band separately">Selected bands</button>
             <button type="button" id="view-best" class="seg" title="Colour every region by its most reliable band">Best band</button>
+          </div>
+          <div class="band-bar" id="band-bar">
+            <span class="band-bar-label">Bands</span>
+            <button type="button" id="btn-clear-bands" class="link-btn" hidden>Clear all</button>
           </div>
           <div class="band-toggles" id="band-toggles"></div>
           <div class="results" id="coverage-results"></div>
@@ -91,30 +95,41 @@
             <span id="b-coords" class="coords">not set</span>
             <div class="site-actions">
               <button type="button" id="btn-pick-b" class="ghost">On map</button>
+              <button type="button" id="btn-loc-b" class="ghost" title="Use my location for B">📍 Me</button>
             </div>
             <input type="text" id="loc-b" class="loc-input" placeholder="or type a locator / lat,lon — e.g. JO01ab" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Locator or coordinates for B" />
           </div>
-          <button type="button" id="btn-run-path" class="primary">Recommend band</button>
+          <div class="path-actions">
+            <button type="button" id="btn-run-path" class="primary">Recommend band</button>
+            <button type="button" id="btn-swap-ab" class="ghost" title="Swap A and B" aria-label="Swap A and B">⇅ Swap</button>
+          </div>
+          <div id="path-overlay-bar" class="overlay-bar" hidden>
+            <span id="path-overlay-text"></span>
+            <button type="button" id="btn-clear-path-band" class="ghost">× Clear</button>
+          </div>
           <div class="results" id="path-results"></div>
         </div>
       </section>
 
       <!-- Conditions: live by default; one-line summary when collapsed -->
       <section class="panel collapsible collapsed" id="panel-solar">
-        <h2 class="panel-head">Conditions<span class="panel-summary" id="cond-summary">loading…</span><span class="chev">▾</span></h2>
+        <h2><button type="button" class="panel-head panel-head-btn" aria-expanded="false"><span>Conditions</span><span class="panel-summary" id="cond-summary">loading…</span><span class="chev">▾</span></button></h2>
         <div class="panel-body">
         <ul class="wx-list" id="wx-list"></ul>
         <div class="status-line">
           <span id="solar-status">Loading live data…</span>
-          <button type="button" id="btn-refresh-solar" class="ghost">Refresh</button>
+          <div class="status-actions">
+            <button type="button" id="btn-live-cond" class="ghost" hidden>Use live</button>
+            <button type="button" id="btn-refresh-solar" class="ghost">Refresh</button>
+          </div>
         </div>
         <p class="sub-head">Override (normally filled from live data)</p>
         <div class="grid3">
           <label title="12-month smoothed sunspot number on the CCIR (v1) scale — the index the ionospheric maps use. Live value = SWPC predicted R12 × 0.7.">R12 (smoothed)
             <input type="number" id="in-ssn" min="0" max="250" step="1" />
           </label>
-          <label title="Today's 10.7 cm flux — for reference; the model uses R12 plus live ionosondes">SFI (today)
-            <input type="number" id="in-sfi" min="60" max="400" step="1" />
+          <label title="Today's 10.7 cm flux (reference only — the model uses R12 and live ionosondes)">SFI (today)
+            <input type="number" id="in-sfi" min="60" max="400" step="1" readonly />
           </label>
           <label title="Planetary K index: storms depress foF2 and widen auroral absorption">Kp
             <input type="number" id="in-kp" min="0" max="9" step="0.1" />
@@ -125,7 +140,7 @@
 
       <!-- Station (applies to both modes) -->
       <section class="panel collapsible" id="panel-station">
-        <h2 class="panel-head">Your station<span class="panel-summary" id="station-summary"></span><span class="chev">▾</span></h2>
+        <h2><button type="button" class="panel-head panel-head-btn" aria-expanded="true"><span>Your station</span><span class="panel-summary" id="station-summary"></span><span class="chev">▾</span></button></h2>
         <div class="panel-body">
         <div class="grid2">
           <label>TX power (W)
@@ -164,6 +179,10 @@
 
     <div id="map-wrap">
       <main id="map" aria-label="Propagation map"></main>
+      <div id="pick-banner" class="pick-banner" hidden>
+        <span id="pick-banner-text"></span>
+        <button type="button" id="btn-pick-cancel" class="ghost">Cancel</button>
+      </div>
 
       <!-- Time: scrub forward to see how the bands open and close -->
       <div id="timebar" class="timebar" role="group" aria-label="Time">
@@ -182,10 +201,13 @@
 
     <!-- Map layer toggles: moved into a Leaflet control by app.js -->
     <div id="layer-btns" class="layer-btns" hidden>
-      <label class="layer-btn lyr-day" title="Day/night terminator"><input type="checkbox" id="lyr-terminator" checked /><span>Day/night</span></label>
-      <label class="layer-btn lyr-muf" title="KC2G MUF reference overlay"><input type="checkbox" id="lyr-kc2g" /><span>KC2G MUF</span></label>
-      <label class="layer-btn lyr-clut" title="Fresnel ground-reflection loss from a land/sea/ice map (off: ITU fixed 2 dB per bounce)"><input type="checkbox" id="lyr-clutter" checked /><span>Ground</span></label>
-      <label class="layer-btn lyr-iono" title="Live ionosonde stations used to correct the model"><input type="checkbox" id="lyr-iono" /><span>Ionosondes</span></label>
+      <button type="button" id="btn-layers-toggle" class="layers-toggle" aria-expanded="true" aria-controls="layer-list">Layers</button>
+      <div class="layer-list" id="layer-list">
+        <label class="layer-btn lyr-day" title="Day/night terminator"><input type="checkbox" id="lyr-terminator" checked /><span>Day/night</span></label>
+        <label class="layer-btn lyr-muf" title="KC2G MUF reference overlay"><input type="checkbox" id="lyr-kc2g" /><span>KC2G MUF</span></label>
+        <label class="layer-btn lyr-clut" title="Fresnel ground-reflection loss from a land/sea/ice map (off: ITU fixed 2 dB per bounce)"><input type="checkbox" id="lyr-clutter" checked /><span>Ground</span></label>
+        <label class="layer-btn lyr-iono" title="Live ionosonde stations used to correct the model"><input type="checkbox" id="lyr-iono" /><span>Ionosondes</span></label>
+      </div>
     </div>
 
     <div id="busy" class="busy" hidden>Computing coverage…</div>

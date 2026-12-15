@@ -40,10 +40,11 @@ self.onmessage = (e) => {
   if (m.type !== 'coverage') return;
   try {
     const date = new Date(m.dateMs);
-    const field = ionoField({ date, r12: m.r12, kp: m.kp, stations, nowMs: m.nowMs });
+    const activeStations = m.useStations === false ? null : stations;
+    const field = ionoField({ date, r12: m.r12, kp: m.kp, stations: activeStations, nowMs: m.nowMs });
     const transfer = [];
     const results = m.origins.map((o) => {
-      const key = [o.lat, o.lon, m.dateMs, m.r12, m.kp, stations ? stations.version : 0, m.minTakeoffDeg].join('|');
+      const key = [o.lat, o.lon, m.dateMs, m.r12, m.kp, activeStations ? activeStations.version : 0, m.minTakeoffDeg].join('|');
       const grids = coverageGrids({
         txLat: o.lat, txLon: o.lon, freqsMhz: m.freqsMhz, field, sys: m.sys,
         minTakeoffDeg: m.minTakeoffDeg, prepCache: cacheFor(key),

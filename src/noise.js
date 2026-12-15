@@ -49,19 +49,24 @@ export function atmosphericFa(freqMhz, lat, cosZ, dayOfYear) {
   // Daytime drop (D-layer absorbs the long-range noise): ~25 dB.
   const day = Math.max(0, Math.min(1, (cosZ + 0.1) / 0.4));
   const fam1 = night - 25 * day;
-  // Frequency fall-off: steeper when the 1 MHz level is high (P.372 Fig. 15).
+  // Frequency fall-off: steeper when the 1 MHz level is high (P.372 Fig. 15),
+  // plus steep HF roll-off above 10 MHz so 10 m / 6 m fall below galactic noise.
   const k = 5 + 0.5 * Math.max(0, fam1 - 20);
-  return fam1 - k * Math.log10(Math.max(1, freqMhz));
+  const hfDrop = freqMhz > 10 ? 45 * Math.log10(freqMhz / 10) ** 1.5 : 0;
+  return fam1 - k * Math.log10(Math.max(1, freqMhz)) - hfDrop;
 }
 
+/** Typical HF/6 m receiver internal noise figure (dB above kT₀b). */
+export const RX_NOISE_FA = 10;
+
 /**
- * Total external noise factor Fa (dB) at a receiver.
+ * Total external + receiver noise factor Fa (dB) at a receiver.
  * @param {{env: object, freqMhz: number, lat: number, cosZ: number, dayOfYear: number, foF2: number}} p
  */
 export function totalNoiseFa({ env, freqMhz, lat, cosZ, dayOfYear, foF2 }) {
   const parts = [manMadeFa(env, freqMhz), atmosphericFa(freqMhz, lat, cosZ, dayOfYear)];
   if (freqMhz > foF2) parts.push(galacticFa(freqMhz));
-  let p = 0;
+  let p = Math.max(0, 10 ** (RX_NOISE_FA / 10) - 1);
   for (const x of parts) p += 10 ** (x / 10);
   return 10 * Math.log10(p);
 }

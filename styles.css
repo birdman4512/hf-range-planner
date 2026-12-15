@@ -27,7 +27,7 @@ html, body {
   font: 14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
 }
 
-#app { position: relative; display: grid; grid-template-columns: var(--sidebar-w) 1fr; height: 100vh; overflow: hidden; transition: grid-template-columns .2s ease; }
+#app { position: relative; display: grid; grid-template-columns: var(--sidebar-w) 1fr; height: 100vh; height: 100dvh; overflow: hidden; transition: grid-template-columns .2s ease; }
 #app.collapsed { grid-template-columns: 0 1fr; }
 #app.collapsed #sidebar { transform: translateX(-100%); }
 
@@ -43,7 +43,7 @@ html, body {
 }
 
 #brand {
-  padding: 14px 16px 10px;
+  padding: calc(14px + env(safe-area-inset-top, 0px)) 16px 10px calc(16px + env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: flex-start;
@@ -54,7 +54,7 @@ html, body {
 .tagline { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
 
 .icon-btn {
-  width: 30px; height: 30px;
+  width: 34px; height: 34px;
   flex: none;
   padding: 0;
   font-size: 18px;
@@ -64,9 +64,9 @@ html, body {
 .icon-btn:hover { border-color: var(--accent); color: #fff; }
 #btn-expand {
   position: absolute;
-  top: 12px; left: 12px;
+  top: calc(12px + env(safe-area-inset-top, 0px)); left: calc(12px + env(safe-area-inset-left, 0px));
   z-index: 1000;
-  width: 38px; height: 38px;
+  width: 40px; height: 40px;
   font-size: 18px;
   background: var(--panel);
   box-shadow: 0 2px 8px rgba(0,0,0,.5);
@@ -83,6 +83,7 @@ html, body {
 }
 
 /* Collapsible panel sections */
+.panel.collapsible h2 { margin: 0; }
 .panel .panel-head {
   margin: 0;
   cursor: pointer;
@@ -90,6 +91,20 @@ html, body {
   justify-content: space-between;
   align-items: center;
   user-select: none;
+}
+.panel-head-btn {
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  justify-content: space-between;
 }
 .panel .panel-head:hover { color: var(--text); }
 .panel-head .chev { font-size: 9px; color: var(--muted); transition: transform .15s ease; }
@@ -168,6 +183,7 @@ input, select {
   width: 100%;
 }
 input:focus, select:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+input[readonly] { color: var(--muted); cursor: default; }
 
 button {
   height: var(--ctrl-h);
@@ -199,35 +215,51 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
 /* Time bar along the bottom of the map. */
 :root { --timebar-h: 64px; }
 .timebar {
-  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 1000;
+  position: absolute;
+  left: calc(12px + env(safe-area-inset-left, 0px));
+  right: calc(12px + env(safe-area-inset-right, 0px));
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 1000;
   max-width: 820px; margin: 0 auto;
   background: rgba(22, 27, 34, .94); border: 1px solid var(--border); border-radius: 10px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, .45);
   padding: 8px 10px 6px;
 }
 .tb-row { display: flex; align-items: center; gap: 8px; }
-.tb-row .step { width: 28px; height: 28px; flex: none; padding: 0; font-size: 10px; color: var(--muted); }
+.tb-row .step { width: 30px; height: 30px; flex: none; padding: 0; font-size: 10px; color: var(--muted); }
 .tb-row .step:hover { border-color: var(--accent); color: #fff; }
-#time-slider { flex: 1; accent-color: var(--accent); min-width: 80px; height: 28px; padding: 0; background: none; border: 0; }
+#time-slider { flex: 1; accent-color: var(--accent); min-width: 80px; height: 30px; padding: 0; background: none; border: 0; }
 .slider-label { font-size: 11px; color: var(--muted); min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
 .tb-row input[type="datetime-local"] { width: auto; flex: none; height: 30px; font-size: 12px; }
 .tb-row button.ghost { height: 30px; padding: 0 10px; font-size: 12px; }
 .tb-sub { display: flex; gap: 12px; justify-content: space-between; margin-top: 3px; min-height: 15px; }
 .forecast-note { font-size: 11px; color: var(--accent-2); }
 /* Lift Leaflet's bottom controls (legend, attribution) clear of the time bar. */
-#map .leaflet-bottom { bottom: calc(var(--timebar-h) + 14px); }
+#map .leaflet-bottom { bottom: calc(var(--timebar-h) + env(safe-area-inset-bottom, 0px) + 14px); }
 
 /* Path 24-hour band-opening chart */
 .bandchart { margin-top: 10px; font-size: 10px; }
+.bandchart-hint { margin: 8px 0 4px; }
+.bandchart .lbl-open { color: var(--good); }
+.bandchart .lbl-marginal { color: var(--warn); }
 .bandchart table { border-collapse: collapse; width: 100%; }
 .bandchart td, .bandchart th { padding: 0; }
 .bandchart .blabel { font-size: 10px; color: var(--muted); padding-right: 6px; white-space: nowrap; text-align: right; width: 1%; }
-.bandchart .cell { width: 4.1%; height: 11px; border: 0.5px solid var(--bg); }
+.bandchart .cell { width: 4.1%; height: 14px; border: 0.5px solid var(--bg); cursor: pointer; }
 .bandchart .cell.open { background: var(--good); }
 .bandchart .cell.marginal { background: var(--warn); }
 .bandchart .cell.closed { background: var(--panel-2); }
 .bandchart .hr { color: var(--muted); font-size: 9px; text-align: left; }
 .bandchart .now { outline: 1px solid #fff; outline-offset: -1px; }
+.bandchart .cell.active { outline: 2px solid var(--accent-2); outline-offset: -1px; }
+.bandchart-readout {
+  margin-top: 6px; padding: 5px 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+  font-size: 11px; color: var(--text);
+}
+.bandchart-readout[hidden] { display: none; }
+.bandchart-readout button { height: 26px; font-size: 11px; padding: 0 8px; flex: none; }
 
 .status-line {
   display: flex;
@@ -238,19 +270,17 @@ button.active { background: var(--accent); border-color: var(--accent); color: #
   color: var(--muted);
   margin-top: 10px;
 }
-.status-line button { height: 26px; font-size: 11px; padding: 0 8px; }
+.status-actions { display: flex; gap: 6px; flex: none; }
+.status-line button { height: 28px; font-size: 11px; padding: 0 8px; }
 
-/* Primary mode panel: the tab bar sticks to the top as you scroll the sidebar. */
-.panel-mode {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  background: var(--panel);
-  padding-top: 12px;
-}
+/* Only the tab bar sticks on desktop so Conditions & Your station stay reachable. */
+.panel-mode { padding-top: 12px; }
 
 /* Tabs — the primary "what am I doing" switch. */
 .tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
@@ -344,8 +374,30 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
 .site:not(.is-set) .coords { color: var(--warn); font-style: italic; }
 .site.is-set { border-color: var(--good); }
 
+.band-bar { display: flex; align-items: center; justify-content: space-between; margin: 2px 0 4px; min-height: 20px; }
+.band-bar-label { font-size: 11px; color: var(--muted); }
+.link-btn {
+  height: auto; padding: 2px 6px; border: 0; background: transparent;
+  color: var(--accent); font-size: 11px;
+}
+.link-btn:hover { text-decoration: underline; }
+.link-btn[hidden] { display: none; }
+
+.path-actions { display: flex; gap: 8px; margin-top: 12px; align-items: stretch; }
+.path-actions button.primary { margin-top: 0; flex: 1; }
+.path-actions button.ghost { height: 38px; flex: none; }
+
+.overlay-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 10px; padding: 6px 10px;
+  background: rgba(47, 129, 247, .14); border: 1px solid var(--accent); border-radius: 8px;
+  font-size: 12px; color: var(--text);
+}
+.overlay-bar[hidden] { display: none; }
+.overlay-bar button { height: 28px; padding: 0 10px; font-size: 12px; flex: none; }
+
 /* Band toggle chips (coverage mode) */
-.band-toggles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.band-toggles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .band-chip {
   height: 28px;
   display: inline-flex;
@@ -368,19 +420,43 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
 
 #map-wrap { position: relative; min-width: 0; min-height: 0; }
 #map { height: 100%; width: 100%; background: #0a0d11; }
+#map.picking { cursor: crosshair; }
+
+.pick-banner {
+  position: absolute; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+  z-index: 1001; display: flex; align-items: center; gap: 10px;
+  background: rgba(22, 27, 34, .96); color: var(--text);
+  border: 1px solid var(--accent); border-radius: 999px;
+  padding: 6px 8px 6px 14px; font-size: 12px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .5);
+  max-width: calc(100% - 24px);
+}
+.pick-banner[hidden] { display: none; }
+.pick-banner button { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 999px; }
 
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel-2); color: var(--text); }
 .leaflet-container { background: #0a0d11; }
 .leaflet-tooltip { background: var(--panel-2); border-color: var(--border); color: var(--text); }
 
 @media (max-width: 720px) {
+  :root { --ctrl-h: 40px; --timebar-h: 112px; }
   #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
-  #sidebar { width: 100%; max-height: 50vh; }
-  .timebar { left: 6px; right: 6px; bottom: 6px; padding: 6px 8px 4px; }
-  .tb-row { flex-wrap: wrap; row-gap: 6px; }
-  #time-slider { flex-basis: 40%; }
-  .tb-row input[type="datetime-local"] { flex: 1; }
-  :root { --timebar-h: 92px; }
+  #sidebar { width: 100%; max-height: 46dvh; border-right: 0; border-bottom: 1px solid var(--border); }
+  #btn-collapse { transform: rotate(90deg); }
+  .icon-btn { width: 38px; height: 38px; }
+  .tabs { position: static; }
+  input, select, .site .loc-input { font-size: 16px; }
+  .site .loc-input { height: 36px; }
+  .site-actions button { height: 36px; padding: 0 12px; font-size: 13px; }
+  .band-chip { height: 36px; padding: 0 12px; font-size: 13px; }
+  tr.band-row td { padding: 10px 5px; }
+  .bandchart .cell { height: 18px; }
+  .timebar { padding: 6px 8px 5px; }
+  .tb-row { flex-wrap: wrap; row-gap: 6px; gap: 6px; }
+  .tb-row .step { width: 36px; height: 36px; }
+  #time-slider { flex-basis: 40%; height: 36px; }
+  .tb-row input[type="datetime-local"] { flex: 1; height: 36px; font-size: 14px; }
+  .tb-row button.ghost { height: 36px; padding: 0 12px; font-size: 13px; }
   /* Collapse vertically (slide the panel up) on narrow screens. */
   #app.collapsed { grid-template-columns: 1fr; grid-template-rows: 0 1fr; }
   #app.collapsed #sidebar { transform: translateY(-100%); }
@@ -437,6 +513,11 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
   border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px; font-size: 11px; line-height: 1.5; max-width: 240px;
 }
+.map-legend .legend-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.map-legend .legend-clear {
+  height: 22px; padding: 0 7px; font-size: 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+}
 .map-legend .ramp { display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin: 4px 0 2px; }
 .map-legend .ramp span { flex: 1; }
 .map-legend .ticks { display: flex; justify-content: space-between; color: var(--muted); }
@@ -444,6 +525,7 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
 .map-legend .bands { display: grid; grid-template-columns: repeat(3, auto); gap: 0 10px; margin-top: 4px; }
 
 /* Map-click inspection popup. */
+.inspect { max-height: 260px; overflow-y: auto; }
 .inspect table { border-collapse: collapse; font-size: 12px; }
 .inspect td { padding: 1px 6px 1px 0; }
 .inspect .open { color: var(--good); }
@@ -454,13 +536,14 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
 
 /* Busy indicator and toast over the map. */
 .busy, .toast {
-  position: fixed; left: 50%; transform: translateX(-50%); z-index: 1000;
-  background: rgba(14, 17, 22, .92); color: var(--text);
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 1002;
+  background: rgba(14, 17, 22, .94); color: var(--text);
   border: 1px solid var(--border); border-radius: 999px;
   padding: 6px 14px; font-size: 12px; pointer-events: none;
+  max-width: calc(100% - 24px); text-align: center;
 }
-.busy { top: 12px; }
-.toast { bottom: 24px; }
+.busy { top: calc(12px + env(safe-area-inset-top, 0px)); }
+.toast { bottom: calc(var(--timebar-h) + env(safe-area-inset-bottom, 0px) + 18px); }
 .busy[hidden], .toast[hidden] { display: none; }
 
 /* Map layer toggles as a Leaflet control (top-right, under zoom). */
@@ -469,6 +552,8 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
   background: rgba(22, 27, 34, .94); padding: 6px; border-radius: 9px;
   border: 1px solid var(--border); box-shadow: 0 2px 8px rgba(0, 0, 0, .4);
 }
+.layers-toggle { display: none; }
+.layer-list { display: flex; flex-direction: column; gap: 4px; }
 .leaflet-control.layer-btns .layer-btn { flex: none; flex-direction: row; justify-content: flex-start; padding: 5px 9px; font-size: 11px; }
 .layer-btns[hidden] { display: none; }
 
@@ -504,10 +589,16 @@ tr.band-row.selected { outline: 1px solid var(--accent); background: rgba(47,129
 .about a { color: var(--accent-2); }
 .about-actions { margin-top: 12px; }
 
-/* Phones: keep map overlays small so the map itself stays visible. */
+/* Phones: keep map overlays collapsible and touch-friendly so the map stays visible. */
 @media (max-width: 720px) {
-  .leaflet-control.layer-btns { padding: 4px; gap: 3px; }
-  .leaflet-control.layer-btns .layer-btn { padding: 3px 7px; font-size: 10px; gap: 5px; }
-  .leaflet-control.layer-btns .layer-btn::before { width: 10px; height: 10px; }
-  .map-legend { padding: 5px 7px; font-size: 10px; max-width: 170px; }
+  .layers-toggle {
+    display: inline-flex; height: 34px; padding: 0 10px; font-size: 12px;
+    border: 0; background: transparent; color: var(--text); font-weight: 600;
+  }
+  .leaflet-control.layer-btns { padding: 3px; }
+  .leaflet-control.layer-btns.mobile-collapsed .layer-list { display: none; }
+  .leaflet-control.layer-btns .layer-btn { min-height: 36px; padding: 6px 10px; font-size: 12px; gap: 6px; }
+  .leaflet-control.layer-btns .layer-btn::before { width: 12px; height: 12px; }
+  .map-legend { padding: 6px 8px; font-size: 10px; max-width: 190px; }
+  .inspect { max-height: 220px; }
 }

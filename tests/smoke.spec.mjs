@@ -39,13 +39,39 @@ test('app loads, renders the map and switches modes without errors', async ({ pa
   await page.click('#btn-about-close');
   await expect(page.locator('#about')).toBeHidden();
 
-  // Switch to Path mode.
+  // Switch to Path mode, set A and B, run Recommend band, and verify toggle-off.
   await page.click('#tab-path');
   await expect(page.locator('#mode-path')).toBeVisible();
   await expect(page.locator('#mode-coverage')).toBeHidden();
 
+  await page.fill('#loc-a', 'JO01ab');
+  await page.press('#loc-a', 'Enter');
+  await page.fill('#loc-b', 'FN31pr');
+  await page.press('#loc-b', 'Enter');
+  await page.click('#btn-run-path');
+  await expect(page.locator('#path-results .band-row')).toHaveCount(11);
+  await expect(page.locator('#path-results .bandchart')).toBeVisible();
+  await expect(page.locator('#path-overlay-bar')).toBeHidden();
+
+  // Tap a band row to select its overlay, then tap again to deselect it.
+  const row20 = page.locator('#path-results .band-row[data-band="20m"]');
+  await row20.click();
+  await expect(row20).toHaveClass(/selected/);
+  await expect(page.locator('#path-overlay-bar')).toBeVisible();
+  await row20.click();
+  await expect(row20).not.toHaveClass(/selected/);
+  await expect(page.locator('#path-overlay-bar')).toBeHidden();
+
+  // Mobile viewport check: Conditions and Your station remain reachable when Path results are shown.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stationBtn = page.locator('#panel-station .panel-head-btn');
+  await stationBtn.scrollIntoViewIfNeeded();
+  await expect(stationBtn).toBeVisible();
+  await stationBtn.click();
+  await expect(page.locator('#panel-station')).toHaveClass(/collapsed/);
+
   // Ignore third-party tile/data fetch errors and benign meta-CSP notices;
-  // fail only on genuine app errors.
+  // fail only on genuine app errors (including CSP inline-style violations).
   const appErrors = errors.filter((e) =>
     !/tile\.openstreetmap|services\.swpc|prop\.kc2g|raw\.githubusercontent|favicon|status of 404/i.test(e) &&
     !/delivered via a <meta> element/i.test(e));

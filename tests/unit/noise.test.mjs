@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { manMadeFa, galacticFa, atmosphericFa, totalNoiseFa, noiseEnvById } from '../../src/noise.js';
+import { manMadeFa, galacticFa, atmosphericFa, totalNoiseFa, noiseEnvById, RX_NOISE_FA } from '../../src/noise.js';
 
 test('P.372 man-made noise curves', () => {
   const res = noiseEnvById('residential');
@@ -24,4 +24,11 @@ test('total noise: atmospheric dominates 160 m summer nights; galactic only abov
   const with28 = totalNoiseFa({ env, freqMhz: 28, lat: 50, cosZ: 0.5, dayOfYear: 15, foF2: 5 });
   const without28 = totalNoiseFa({ env, freqMhz: 28, lat: 50, cosZ: 0.5, dayOfYear: 15, foF2: 30 });
   assert.ok(with28 > without28);
+});
+
+test('atmospheric noise rolls off below galactic on 10 m / 6 m and receiver floor applies', () => {
+  assert.ok(atmosphericFa(28.3, 40, -0.5, 196) < galacticFa(28.3));
+  assert.ok(atmosphericFa(50.15, 40, -0.5, 196) < galacticFa(50.15));
+  const quiet6m = totalNoiseFa({ env: noiseEnvById('quiet'), freqMhz: 50.15, lat: 45, cosZ: 0.5, dayOfYear: 15, foF2: 60 });
+  assert.ok(quiet6m >= RX_NOISE_FA);
 });
