@@ -1288,9 +1288,17 @@ function wire() {
       input.classList.toggle('bad', !p);
       if (!p) return;
       input.value = '';
-      setPoint(w, p);
-      if (state.map) state.map.setView([p.lat, p.lon], Math.max(state.map.getZoom(), 4));
-      if (w !== 'tx' && state.a && state.b && state.mode === 'path') runPath(true);
+      if (w !== 'tx' && state.mode === 'path') {
+        state.restoring = true;
+        setPoint(w, p);
+        state.restoring = false;
+        persist();
+        if (state.a && state.b) runPath(true);
+        else if (state.map) state.map.setView([p.lat, p.lon], Math.max(state.map.getZoom(), 4));
+      } else {
+        setPoint(w, p);
+        if (state.map) state.map.setView([p.lat, p.lon], Math.max(state.map.getZoom(), 4));
+      }
     };
     input.addEventListener('change', apply);
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
